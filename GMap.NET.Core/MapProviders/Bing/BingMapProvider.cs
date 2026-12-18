@@ -289,7 +289,7 @@ namespace GMap.NET.MapProviders
                                                         ", consider updating source");
                                         if (Debugger.IsAttached)
                                         {
-                                            Task.Delay(5555);
+                                            Task.Delay(5555).Wait();
                                         }
 #endif
                                     }
@@ -315,15 +315,21 @@ namespace GMap.NET.MapProviders
             }
         }
 
-        protected override bool CheckTileImageHttpResponse(WebResponse response)
+        protected override bool CheckTileImageHttpResponse(System.Net.Http.HttpResponseMessage response)
         {
             bool pass = base.CheckTileImageHttpResponse(response);
             if (pass)
             {
-                string tileInfo = response.Headers["X-VE-Tile-Info"];
-                if (tileInfo != null)
+                IEnumerable<string> values;
+                if (response.Headers.TryGetValues("X-VE-Tile-Info", out values))
                 {
-                    return !tileInfo.Equals("no-tile");
+                    foreach (var tileInfo in values)
+                    {
+                        if (tileInfo.Equals("no-tile"))
+                        {
+                            return false;
+                        }
+                    }
                 }
             }
 

@@ -27,7 +27,11 @@
 <Directives xmlns="http://schemas.microsoft.com/netfx/2013/01/metadata">
   <Library Name="GMap.NET.Core">
 
-  	<!-- add directives for your library here -->
+    <!-- .NET Native (Release / Store / phone builds) strips reflection metadata.
+         GMap uses reflection in a few places: GMapProviders.List (static fields),
+         Stuff.EnumToString (DescriptionAttribute of LanguageType), XmlSerializer (gpx, cache of routes)
+         and Newtonsoft.Json (json answers of geocoders/routers). Keep everything of this library. -->
+    <Assembly Name="GMap.NET.Core" Dynamic="Required All" Serialize="Required All" />
 
   </Library>
 </Directives>

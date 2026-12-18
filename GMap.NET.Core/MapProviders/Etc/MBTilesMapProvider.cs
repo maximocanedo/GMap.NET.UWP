@@ -21,7 +21,8 @@ namespace GMap.NET.MapProviders
             public MBTiles(string file)
             {
                 // SQLite-net abre la conexión directamente pasándole la ruta del archivo
-                db = new SQLiteConnection(file);
+                // read only; FullMutex because the 4 tile loader threads share this connection
+                db = new SQLiteConnection(file, SQLiteOpenFlags.ReadOnly | SQLiteOpenFlags.FullMutex);
 
                 // Consulta a la tabla metadata usando SQLite-net
                 var metaList = db.Query<MetadataRow>("SELECT name, value FROM metadata;");
@@ -58,7 +59,11 @@ namespace GMap.NET.MapProviders
                     long invertedY = ((long)Math.Pow(2, zoom) - 1) - pos.Y;
                     string query = "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=? LIMIT 1";
 
-                    var tileRecord = db.FindWithQuery<TileRow>(query, zoom, pos.X, invertedY);
+                    TileRow tileRecord;
+                    lock (this)
+                    {
+                        tileRecord = db.FindWithQuery<TileRow>(query, zoom, pos.X, invertedY);
+                    }
 
                     if (tileRecord != null && tileRecord.tile_data != null && tileRecord.tile_data.Length > 0)
                     {

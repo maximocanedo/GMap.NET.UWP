@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using GMap.NET.MapProviders;
@@ -55,6 +56,39 @@ namespace GMap.NET.CacheProviders
             }
         }
 #endif
+
+        /// <summary>
+        ///     every connection the same way: DateTime as text (datetime() compares work) and a busy timeout,
+        ///     the loader threads and the cache writer use the db at the same time
+        /// </summary>
+        static SQLiteConnection Open(string file)
+        {
+            var cn = new SQLiteConnection(file, SQLiteOpenFlags.ReadWrite | SQLiteOpenFlags.Create | SQLiteOpenFlags.FullMutex, false);
+            cn.BusyTimeout = TimeSpan.FromSeconds(10);
+            return cn;
+        }
+
+        /// <summary>
+        ///     sqlite-net prepares only the first statement of a string, so run them one by one
+        /// </summary>
+        static void ExecuteBatch(SQLiteConnection cn, string sql)
+        {
+            foreach (string part in sql.Split(';'))
+            {
+                string q = part.Trim();
+                if (q.Length > 0)
+                {
+                    cn.Execute(q);
+                }
+            }
+        }
+
+        static void CreateIndexes(SQLiteConnection cn)
+        {
+            // without these every tile lookup is a full table scan
+            cn.Execute("CREATE INDEX IF NOT EXISTS IndexOfTiles ON Tiles (X, Y, Zoom, Type);");
+            cn.Execute("CREATE INDEX IF NOT EXISTS IndexOfTilesData ON TilesData (id);");
+        }
 
         string _cache;
         string _dir;
@@ -141,10 +175,11 @@ namespace GMap.NET.CacheProviders
                     Directory.CreateDirectory(dir);
                 }
 
-                using (var cn = new SQLiteConnection(file))
+                using (var cn = Open(file))
                 {
                     cn.Execute("CREATE TABLE IF NOT EXISTS Tiles (id INTEGER PRIMARY KEY AUTOINCREMENT, X INTEGER, Y INTEGER, Zoom INTEGER, Type INTEGER, CacheTime DATETIME);");
-                    cn.Execute("CREATE TABLE IF NOT EXISTS TilesData (id INTEGER, Tile BLOB);");
+                    cn.Execute("CREATE TABLE IF NOT EXISTS TilesData (id INTEGER NOT NULL PRIMARY KEY, Tile BLOB);");
+                    CreateIndexes(cn);
                 }
                 return true;
             }
@@ -159,9 +194,9 @@ namespace GMap.NET.CacheProviders
         {
             try
             {
-                using (var cn = new SQLiteConnection(file))
+                using (var cn = Open(file))
                 {
-                    cn.Execute(string.Format("create table large (a); insert into large values (zeroblob({0})); drop table large;", addSizeInMBytes * 1024 * 1024));
+                    ExecuteBatch(cn, string.Format("create table large (a); insert into large values (zeroblob({0})); drop table large;", addSizeInMBytes * 1024 * 1024));
                 }
                 return true;
             }
@@ -178,16 +213,19 @@ namespace GMap.NET.CacheProviders
             {
                 if (File.Exists(file))
                 {
-                    using (var cn = new SQLiteConnection(file))
+                    using (var cn = Open(file))
                     {
                         try
                         {
-                            cn.Execute("SELECT CacheTime FROM Tiles LIMIT 1");
+                            cn.ExecuteScalar<string>("SELECT CacheTime FROM Tiles LIMIT 1");
                         }
                         catch
                         {
                             cn.Execute("ALTER TABLE Tiles ADD CacheTime DATETIME");
                         }
+
+                        // older dbs of this port had no indexes
+                        CreateIndexes(cn);
                     }
                     return true;
                 }
@@ -204,9 +242,9 @@ namespace GMap.NET.CacheProviders
         {
             try
             {
-                using (var cn = new SQLiteConnection(file))
+                using (var cn = Open(file))
                 {
-                    cn.Execute("vacuum;");
+                    cn.Execute("vacuum");
                 }
                 return true;
             }
@@ -226,11 +264,24 @@ namespace GMap.NET.CacheProviders
                     CreateEmptyDB(destFile);
                 }
 
-                using (var cn2 = new SQLiteConnection(destFile))
+                using (var cn2 = Open(destFile))
                 {
-                    cn2.Execute(string.Format("ATTACH DATABASE \"{0}\" AS Source", sourceFile));
-                    cn2.Execute("INSERT INTO Tiles(X, Y, Zoom, Type, CacheTime) SELECT X, Y, Zoom, Type, CacheTime FROM Source.Tiles WHERE id NOT IN (SELECT id FROM Tiles);");
-                    cn2.Execute("DETACH DATABASE Source;");
+                    cn2.Execute("ATTACH DATABASE ? AS Source", sourceFile);
+                    try
+                    {
+                        // tiles and their data (the data was missing before), only the ones not already there
+                        cn2.RunInTransaction(() =>
+                        {
+                            cn2.Execute(
+                                "INSERT INTO Tiles(id, X, Y, Zoom, Type, CacheTime) SELECT id, X, Y, Zoom, Type, CacheTime FROM Source.Tiles WHERE id NOT IN (SELECT id FROM Tiles)");
+                            cn2.Execute(
+                                "INSERT INTO TilesData(id, Tile) SELECT id, Tile FROM Source.TilesData WHERE id NOT IN (SELECT id FROM TilesData)");
+                        });
+                    }
+                    finally
+                    {
+                        cn2.Execute("DETACH DATABASE Source");
+                    }
                 }
                 return true;
             }
@@ -306,11 +357,12 @@ namespace GMap.NET.CacheProviders
             {
                 try
                 {
-                    using (var cn = new SQLiteConnection(_connectionString))
+                    using (var cn = Open(_connectionString))
                     {
                         cn.RunInTransaction(() =>
                         {
-                            cn.Execute(singleSqlInsert, pos.X, pos.Y, zoom, type, DateTime.Now);
+                            cn.Execute(singleSqlInsert, pos.X, pos.Y, zoom, type,
+                                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
                             cn.Execute(singleSqlInsertLast, tile);
                         });
                     }
@@ -329,11 +381,11 @@ namespace GMap.NET.CacheProviders
             PureImage ret = null;
             try
             {
-                using (var cn = new SQLiteConnection(_connectionString))
+                using (var cn = Open(_connectionString))
                 {
                     if (!string.IsNullOrEmpty(_attachSqlQuery))
                     {
-                        cn.Execute(_attachSqlQuery);
+                        ExecuteBatch(cn, _attachSqlQuery);
                     }
 
                     string query = string.Format(_finnalSqlSelect, pos.X, pos.Y, zoom, type);
@@ -349,7 +401,7 @@ namespace GMap.NET.CacheProviders
 
                     if (!string.IsNullOrEmpty(_detachSqlQuery))
                     {
-                        cn.Execute(_detachSqlQuery);
+                        ExecuteBatch(cn, _detachSqlQuery);
                     }
                 }
             }
@@ -366,17 +418,23 @@ namespace GMap.NET.CacheProviders
             int affectedRows = 0;
             try
             {
-                using (var cn = new SQLiteConnection(_connectionString))
+                using (var cn = Open(_connectionString))
                 {
-                    string query = string.Format(
+                    string query = string.Format(CultureInfo.InvariantCulture,
                         "DELETE FROM Tiles WHERE CacheTime is not NULL and CacheTime < datetime('{0}')",
-                        date.ToString("s"));
+                        date.ToString("s", CultureInfo.InvariantCulture));
                     if (type.HasValue)
                     {
-                        query += " and Type = " + type.Value;
+                        query += " and Type = " + type.Value.ToString(CultureInfo.InvariantCulture);
                     }
 
-                    affectedRows = cn.Execute(query);
+                    cn.RunInTransaction(() =>
+                    {
+                        affectedRows = cn.Execute(query);
+
+                        // TilesData has no cascade, remove the orphans too
+                        cn.Execute("DELETE FROM TilesData WHERE id NOT IN (SELECT id FROM Tiles)");
+                    });
                 }
             }
             catch (Exception ex)

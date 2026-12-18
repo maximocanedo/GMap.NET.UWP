@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -336,11 +337,6 @@ namespace GMap.NET.MapProviders
         public static bool IsSocksProxy = false;
 
         /// <summary>
-        ///     The web request factory
-        /// </summary>
-        public static Func<GMapProvider, string, WebRequest> WebRequestFactory = null;
-
-        /// <summary>
         ///     NetworkCredential for tile http access
         /// </summary>
         public static ICredentials Credential;
@@ -412,10 +408,14 @@ namespace GMap.NET.MapProviders
         static readonly string requestAccept = "*/*";
         static readonly string responseContentType = "image";
 
-        protected virtual bool CheckTileImageHttpResponse(WebResponse response)
+        protected virtual bool CheckTileImageHttpResponse(HttpResponseMessage response)
         {
-            //Debug.WriteLine(response.StatusCode + "/" + response.StatusDescription + "/" + response.ContentType + " -> " + response.ResponseUri);
-            return response.ContentType.Contains(responseContentType);
+            // some tile servers answer with application/octet-stream,
+            // the image proxy validates the real content anyway
+            var mediaType = response.Content?.Headers?.ContentType?.MediaType;
+            return mediaType == null ||
+                   mediaType.Contains(responseContentType) ||
+                   mediaType.Contains("octet-stream");
         }
 
         string _authorization = string.Empty;
@@ -430,106 +430,194 @@ namespace GMap.NET.MapProviders
             _authorization = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(userName + ":" + userPassword));
         }
 
-        protected virtual void InitializeWebRequest(WebRequest request) { }
+        /// <summary>
+        ///     last chance to add custom headers to a request before it is sent
+        /// </summary>
+        protected virtual void InitializeRequest(HttpRequestMessage request) { }
+
+        #region -- http client (UWP) --
+
+        static readonly object HttpClientLock = new object();
+        static HttpClient _httpClient;
+        static IWebProxy _httpClientProxy;
+        static ICredentials _httpClientCredential;
+        static int _httpClientTimeoutMs;
+
+        /// <summary>
+        ///     one shared HttpClient, recreated only when proxy, credentials or timeout change
+        /// </summary>
+        static HttpClient GetHttpClient()
+        {
+            lock (HttpClientLock)
+            {
+                if (_httpClient == null ||
+                    !ReferenceEquals(_httpClientProxy, WebProxy) ||
+                    !ReferenceEquals(_httpClientCredential, Credential) ||
+                    _httpClientTimeoutMs != TimeoutMs)
+                {
+                    var handler = new HttpClientHandler();
+
+                    try
+                    {
+                        if (handler.SupportsAutomaticDecompression)
+                        {
+                            handler.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("HttpClientHandler, AutomaticDecompression: " + ex.Message);
+                    }
+
+                    // EmptyWebProxy (the default) means "no custom proxy": leave the system one
+                    if (WebProxy != null && !(WebProxy is EmptyWebProxy))
+                    {
+                        try
+                        {
+                            // UWP uses the system proxy, a custom one may not be supported
+                            handler.Proxy = WebProxy;
+                            handler.UseProxy = true;
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine("HttpClientHandler, Proxy not supported: " + ex.Message);
+                        }
+                    }
+
+                    if (Credential != null)
+                    {
+                        try
+                        {
+                            handler.Credentials = Credential;
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine("HttpClientHandler, Credentials: " + ex.Message);
+                        }
+                    }
+
+                    // TimeoutMs was the connect timeout of HttpWebRequest, the whole request gets more time
+                    int timeout = TimeoutMs > 0 ? TimeoutMs * 3 : 30 * 1000;
+
+                    // the previous client is not disposed: requests may still be running on it
+                    _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(timeout) };
+                    _httpClientProxy = WebProxy;
+                    _httpClientCredential = Credential;
+                    _httpClientTimeoutMs = TimeoutMs;
+                }
+
+                return _httpClient;
+            }
+        }
+
+        sealed class HttpResult
+        {
+            public HttpStatusCode StatusCode;
+            public string ReasonPhrase;
+            public bool IsSuccess;
+            public bool ContentOk;
+            public byte[] Data;
+        }
+
+        HttpRequestMessage CreateRequest(string url)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, url);
+
+            if (!string.IsNullOrEmpty(UserAgent))
+            {
+                request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            }
+
+            request.Headers.TryAddWithoutValidation("Accept", requestAccept);
+
+            if (!string.IsNullOrEmpty(RefererUrl))
+            {
+                request.Headers.TryAddWithoutValidation("Referer", RefererUrl);
+            }
+
+            if (!string.IsNullOrEmpty(_authorization))
+            {
+                request.Headers.TryAddWithoutValidation("Authorization", _authorization);
+            }
+
+            InitializeRequest(request);
+
+            return request;
+        }
+
+        /// <summary>
+        ///     blocking GET, meant for the tile loader threads (never call it on the UI thread)
+        /// </summary>
+        HttpResult HttpGet(string url, bool checkImage)
+        {
+            var client = GetHttpClient();
+
+            // Task.Run: no SynchronizationContext inside, so blocking on it can't deadlock
+            return Task.Run(async () =>
+            {
+                using (var request = CreateRequest(url))
+                using (var response = await client.SendAsync(request).ConfigureAwait(false))
+                {
+                    var result = new HttpResult
+                    {
+                        StatusCode = response.StatusCode,
+                        ReasonPhrase = response.ReasonPhrase,
+                        IsSuccess = response.IsSuccessStatusCode
+                    };
+
+                    result.ContentOk = !checkImage || CheckTileImageHttpResponse(response);
+
+                    if (response.Content != null && (result.ContentOk || !checkImage))
+                    {
+                        result.Data = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                    }
+
+                    return result;
+                }
+            }).GetAwaiter().GetResult();
+        }
+
+        #endregion
 
         protected PureImage GetTileImageUsingHttp(string url)
         {
             PureImage ret = null;
 
-            var request = WebRequestFactory != null ? WebRequestFactory(this, url) : WebRequest.Create(url);
+            var result = HttpGet(url, true);
 
-            if (WebProxy != null)
+            if (!result.IsSuccess)
             {
-                request.Proxy = WebProxy;
+                // same text as HttpWebRequest, Core looks for "(404) Not Found" to skip missing zoom levels
+                throw new HttpRequestException(string.Format("The remote server returned an error: ({0}) {1}. {2}",
+                    (int)result.StatusCode,
+                    result.ReasonPhrase,
+                    url));
             }
 
-            if (Credential != null)
+            if (!result.ContentOk)
             {
-                request.Credentials = Credential;
-            }
-
-            if (!string.IsNullOrEmpty(_authorization))
-            {
-                request.Headers["Authorization"] = _authorization;
-            }
-
-            if (request is HttpWebRequest r)
-            {
-                r.Headers["User-Agent"] = UserAgent;
-
-                // r.ReadWriteTimeout = TimeoutMs * 6; // ReadWriteTimeout no existe
-                r.Accept = requestAccept;
-                if (!string.IsNullOrEmpty(RefererUrl))
-                {
-                    r.Headers["Referer"] = RefererUrl;
-                }
-
-                // r.Timeout = TimeoutMs; // Timeout no existe
-            }
-            else
-            {
-                if (!string.IsNullOrEmpty(UserAgent))
-                {
-                    request.Headers["User-Agent"] = UserAgent;
-                }
-
-                if (!string.IsNullOrEmpty(requestAccept))
-                {
-                    request.Headers["Accept"] = requestAccept;
-                }
-
-                if (!string.IsNullOrEmpty(RefererUrl))
-                {
-                    request.Headers["Referer"] = RefererUrl;
-                }
-            }
-
-            InitializeWebRequest(request);
-
-            WebResponse response = null;
-            try
-            {
-                // En UWP/Async se puede forzar la ejecución síncrona de la petición de red
-                response = Task.Run(() => request.GetResponseAsync()).Result;
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine("GetTileImageUsingHttp error: " + ex.Message);
+                Debug.WriteLine("CheckTileImageHttpResponse[false]: " + url);
                 return null;
             }
 
-            if (response != null)
+            if (result.Data != null && result.Data.Length > 0)
             {
-                if (CheckTileImageHttpResponse(response))
+                Debug.WriteLine("Response[" + result.Data.Length + " bytes]: " + url);
+
+                var data = new MemoryStream(result.Data, 0, result.Data.Length, false, true);
+
+                ret = TileImageProxy.FromStream(data);
+
+                if (ret != null)
                 {
-                    using (var responseStream = response.GetResponseStream())
-                    {
-                        var data = Stuff.CopyStream(responseStream, false);
-
-                        Debug.WriteLine("Response[" + data.Length + " bytes]: " + url);
-
-                        if (data.Length > 0)
-                        {
-                            ret = TileImageProxy.FromStream(data);
-
-                            if (ret != null)
-                            {
-                                ret.Data = data;
-                                ret.Data.Position = 0;
-                            }
-                            else
-                            {
-                                data.Dispose();
-                            }
-                        }
-                    }
+                    data.Position = 0;
+                    ret.Data = data;
                 }
                 else
                 {
-                    Debug.WriteLine("CheckTileImageHttpResponse[false]: " + url);
+                    Debug.WriteLine("GetTileImageUsingHttp: response is not an image: " + url);
+                    data.Dispose();
                 }
-
-                response.Dispose();
             }
 
             return ret;
@@ -537,83 +625,22 @@ namespace GMap.NET.MapProviders
 
         protected string GetContentUsingHttp(string url)
         {
-            string ret = string.Empty;
-
-            var request = WebRequestFactory != null ? WebRequestFactory(this, url) : WebRequest.Create(url);
-
-            if (WebProxy != null)
-            {
-                request.Proxy = WebProxy;
-            }
-
-            if (Credential != null)
-            {
-                request.Credentials = Credential;
-            }
-
-
-            if (!string.IsNullOrEmpty(_authorization))
-            {
-                request.Headers["Authorization"] = _authorization;
-            }
-
-            if (request is HttpWebRequest r)
-            {
-                r.Headers["User-Agent"] = UserAgent;
-                // r.ReadWriteTimeout = TimeoutMs * 6;
-                r.Accept = requestAccept;
-                r.Headers["Referer"] = RefererUrl;
-                // r.Timeout = TimeoutMs;
-            }
-            else
-            {
-                if (!string.IsNullOrEmpty(UserAgent))
-                {
-                    request.Headers["User-Agent"] = UserAgent;
-                }
-
-                if (!string.IsNullOrEmpty(requestAccept))
-                {
-                    request.Headers["Accept"] = requestAccept;
-                }
-
-                if (!string.IsNullOrEmpty(RefererUrl))
-                {
-                    request.Headers["Referer"] = RefererUrl;
-                }
-            }
-
-            InitializeWebRequest(request);
-
-            WebResponse response = null;
-
             try
             {
-                response = Task.Run(() => request.GetResponseAsync()).Result;
-            }
-            catch (AggregateException ex) when (ex.InnerException is WebException webEx)
-            {
-                response = webEx.Response;
-            }
-            catch (Exception)
-            {
-                response = null;
-            }
+                var result = HttpGet(url, false);
 
-            if (response != null)
-            {
-                using (var responseStream = response.GetResponseStream())
+                // like before, the body is returned even on http errors (error messages of the apis)
+                if (result.Data != null)
                 {
-                    using (var read = new StreamReader(responseStream, Encoding.UTF8))
-                    {
-                        ret = read.ReadToEnd();
-                    }
+                    return Encoding.UTF8.GetString(result.Data, 0, result.Data.Length);
                 }
-
-                response.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("GetContentUsingHttp: " + ex.Message + " - " + url);
             }
 
-            return ret;
+            return string.Empty;
         }
 
         /// <summary>

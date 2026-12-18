@@ -1,0 +1,60 @@
+﻿<Page
+    x:Class="GMap.NET.TestApp.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:gmap="using:GMap.NET.WindowsPresentation"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+
+    <Grid>
+        <!-- el mapa -->
+        <gmap:GMapControl x:Name="Map" />
+
+        <!-- cruz en el centro del mapa -->
+        <Grid Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+            <Rectangle Width="2" Height="24" Fill="#C0000000" />
+            <Rectangle Width="24" Height="2" Fill="#C0000000" />
+        </Grid>
+
+        <!-- estado -->
+        <Border VerticalAlignment="Top" Background="#B0000000" Padding="8,4" IsHitTestVisible="False">
+            <StackPanel>
+                <TextBlock x:Name="StatusText" Foreground="White" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="InfoText" Foreground="#FFFFD54F" FontSize="12" TextWrapping="Wrap"
+                           Text="Mantené apretado el mapa (o clic derecho) para agregar puntos." />
+            </StackPanel>
+        </Border>
+
+        <!-- atribución, la piden OSM y Esri -->
+        <Border VerticalAlignment="Bottom" HorizontalAlignment="Right" Background="#B0FFFFFF" Padding="4,1" IsHitTestVisible="False">
+            <TextBlock x:Name="AttributionText" FontSize="10" Foreground="Black" Text="© OpenStreetMap contributors" />
+        </Border>
+    </Grid>
+
+    <Page.BottomAppBar>
+        <CommandBar>
+            <AppBarButton Icon="ZoomIn" Label="Acercar" Click="ZoomIn_Click" />
+            <AppBarButton Icon="ZoomOut" Label="Alejar" Click="ZoomOut_Click" />
+            <AppBarButton x:Name="LocationButton" Icon="Target" Label="Mi ubicación" Click="MyLocation_Click" />
+            <AppBarButton Icon="Directions" Label="Ruta" Click="Route_Click" />
+
+            <CommandBar.SecondaryCommands>
+                <AppBarButton Label="Mapa: OpenStreetMap" Tag="osm" Click="Provider_Click" />
+                <AppBarButton Label="Mapa: Esri calles" Tag="esri_street" Click="Provider_Click" />
+                <AppBarButton Label="Mapa: Esri topográfico" Tag="esri_topo" Click="Provider_Click" />
+                <AppBarButton Label="Mapa: Esri satélite" Tag="esri_imagery" Click="Provider_Click" />
+                <AppBarSeparator />
+                <AppBarButton Label="Polígono con los puntos" Click="Polygon_Click" />
+                <AppBarButton Label="Encuadrar puntos" Click="FitMarkers_Click" />
+                <AppBarButton Label="Borrar puntos" Click="Clear_Click" />
+                <AppBarSeparator />
+                <AppBarButton Label="Rotar 30°" Click="Rotate_Click" />
+                <AppBarButton x:Name="ScaleModeButton" Label="Zoom fraccional: no" Click="ScaleMode_Click" />
+                <AppBarButton x:Name="GridButton" Label="Grilla de teselas: no" Click="Grid_Click" />
+                <AppBarButton x:Name="OfflineButton" Label="Sólo caché (offline): no" Click="Offline_Click" />
+                <AppBarButton Label="Descargar zona visible (zoom +1)" Click="Prefetch_Click" />
+                <AppBarButton Label="Recargar mapa" Click="Reload_Click" />
+                <AppBarButton Label="Diagnóstico de red" Click="Diagnostics_Click" />
+            </CommandBar.SecondaryCommands>
+        </CommandBar>
+    </Page.BottomAppBar>
+</Page>

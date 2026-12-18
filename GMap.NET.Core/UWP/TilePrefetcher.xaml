@@ -6,9 +6,10 @@
     PrimaryButtonText="Cancelar"
     PrimaryButtonClick="ContentDialog_PrimaryButtonClick">
 
-    <Grid Width="360" Height="90">
-        <TextBlock Name="Label1" VerticalAlignment="Top" Margin="0,5,0,0" Text="ready" />
-        <ProgressBar Name="ProgressBar1" Value="0" VerticalAlignment="Bottom" Margin="0,0,100,10" Height="20" />
-        <TextBlock Text="please wait..." VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="0,0,0,10" Name="Label2" FontWeight="Bold" />
-    </Grid>
+    <!-- no fixed width: it has to fit a phone screen -->
+    <StackPanel MinWidth="240">
+        <TextBlock x:Name="Label1" Text="..." TextWrapping="Wrap" Margin="0,4,0,8" />
+        <ProgressBar x:Name="ProgressBar1" Minimum="0" Maximum="100" Value="0" Height="8" />
+        <TextBlock x:Name="Label2" Text="please wait..." FontWeight="Bold" HorizontalAlignment="Right" Margin="0,8,0,0" />
+    </StackPanel>
 </ContentDialog>

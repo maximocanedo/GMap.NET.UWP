@@ -150,7 +150,7 @@ namespace GMap.NET.MapProviders
 
                                 if (Debugger.IsAttached && ver != old)
                                 {
-                                    Task.Delay(1111);
+                                    Task.Delay(1111).Wait();
                                 }
 #endif
                             }
@@ -178,7 +178,7 @@ namespace GMap.NET.MapProviders
                                                 (ver == old ? "OK" : "old: " + old + ", consider updating source"));
                                 if (Debugger.IsAttached && ver != old)
                                 {
-                                    Task.Delay(1111);
+                                    Task.Delay(1111).Wait();
                                 }
 #endif
                             }
@@ -206,7 +206,7 @@ namespace GMap.NET.MapProviders
 
                                 if (Debugger.IsAttached && ver != old)
                                 {
-                                    Task.Delay(1111);
+                                    Task.Delay(1111).Wait();
                                 }
 #endif
                             }

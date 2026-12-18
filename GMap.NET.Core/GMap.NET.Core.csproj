@@ -101,28 +101,22 @@
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Compila automáticamente todos los archivos .cs dentro del directorio del proyecto -->
-    <Compile Include="**\*.cs" Exclude="bin\**;obj\**" />
+    <!-- Compila automáticamente todos los archivos .cs dentro del directorio del proyecto.
+         Class1.cs (plantilla vacía) se excluye: su namespace GMap.NET.Core choca con la clase Internals.Core -->
+    <Compile Include="**\*.cs" Exclude="bin\**;obj\**;Class1.cs" />
     <EmbeddedResource Include="Properties\GMap.NET.Core.rd.xml" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite">
-      <Version>2.0.1</Version>
-    </PackageReference>
     <PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform">
       <Version>6.2.8</Version>
     </PackageReference>
     <PackageReference Include="Newtonsoft.Json">
       <Version>13.0.3</Version>
     </PackageReference>
+    <!-- sqlite-net-pcl (netstandard1.1 + SQLitePCLRaw uwp10): funciona en Windows 10 Mobile ARM.
+         System.Data.SQLite y Microsoft.Data.Sqlite 2.x se quitaron: no tienen ensamblados para UWP / W10M -->
     <PackageReference Include="sqlite-net-pcl">
       <Version>1.6.292</Version>
-    </PackageReference>
-    <PackageReference Include="System.Data.SQLite">
-      <Version>1.0.119</Version>
-    </PackageReference>
-    <PackageReference Include="System.Data.SQLite.Core">
-      <Version>1.0.119</Version>
     </PackageReference>
   </ItemGroup>
   <ItemGroup>

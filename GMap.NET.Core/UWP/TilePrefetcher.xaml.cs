@@ -1,130 +1,156 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
-using Windows.System;
-using Windows.UI.Popups;
-using Windows.UI.Xaml;
-using Windows.UI.Xaml.Controls;
-using Windows.UI.Xaml.Input;
 using GMap.NET.Internals;
 using GMap.NET.MapProviders;
 using Windows.UI.Core;
+using Windows.UI.Popups;
+using Windows.UI.Xaml.Controls;
 
 namespace GMap.NET.WindowsPresentation
 {
+    /// <summary>
+    ///     downloads all the tiles of an area into the cache, for offline use
+    ///     <code>
+    ///         var dlg = new TilePrefetcher();
+    ///         int ok = await dlg.StartAsync(map.ViewArea, (int)map.Zoom + 1, map.MapProvider, 100);
+    ///     </code>
+    /// </summary>
     public sealed partial class TilePrefetcher : ContentDialog
     {
-        readonly BackgroundWorker _worker = new BackgroundWorker();
         List<GPoint> _list = new List<GPoint>();
         int _zoom;
         GMapProvider _provider;
         int _sleep;
         int _all;
-        public bool ShowCompleteMessage = false;
         RectLatLng _area;
         GSize _maxOfTiles;
-        volatile bool _stopped;
-        readonly AutoResetEvent _done = new AutoResetEvent(true);
+
+        CancellationTokenSource _cts;
+        readonly ManualResetEvent _cacheDone = new ManualResetEvent(true);
+        bool _closingByCode;
+
+        public bool ShowCompleteMessage = false;
 
         public TilePrefetcher()
         {
             InitializeComponent();
 
-            GMaps.Instance.OnTileCacheComplete += OnTileCacheComplete;
-            GMaps.Instance.OnTileCacheStart += OnTileCacheStart;
-            GMaps.Instance.OnTileCacheProgress += OnTileCacheProgress;
-
-            _worker.WorkerReportsProgress = true;
-            _worker.WorkerSupportsCancellation = true;
-            _worker.ProgressChanged += worker_ProgressChanged;
-            _worker.DoWork += worker_DoWork;
-            _worker.RunWorkerCompleted += worker_RunWorkerCompleted;
+            // closed with the back button / outside tap: stop the download too
+            Closed += (s, e) =>
+            {
+                if (!_closingByCode)
+                {
+                    Stop();
+                }
+            };
         }
 
         void OnTileCacheComplete()
         {
-            _done.Set();
-            Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
-            {
-                Label2.Text = "all tiles saved";
-            });
+            _cacheDone.Set();
+            SetLabel2("all tiles saved");
         }
 
         void OnTileCacheStart()
         {
-            _done.Reset();
-            Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
-            {
-                Label2.Text = "saving tiles...";
-            });
+            _cacheDone.Reset();
+            SetLabel2("saving tiles...");
         }
 
         void OnTileCacheProgress(int left)
         {
-            Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
-            {
-                Label2.Text = left + " tile to save...";
-            });
+            SetLabel2(left + " tiles to save...");
         }
 
+        void SetLabel2(string text)
+        {
+            var ignored = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => Label2.Text = text);
+        }
+
+        /// <summary>
+        ///     kept for compatibility, use StartAsync
+        /// </summary>
         public async void Start(RectLatLng area, int zoom, GMapProvider provider, int sleep)
         {
-            if (!_worker.IsBusy)
+            await StartAsync(area, zoom, provider, sleep);
+        }
+
+        /// <summary>
+        ///     shows the dialog and downloads; returns how many tiles were cached
+        /// </summary>
+        public async Task<int> StartAsync(RectLatLng area, int zoom, GMapProvider provider, int sleep)
+        {
+            if (_cts != null)
             {
-                Label1.Text = "...";
-                ProgressBar1.Value = 0;
-
-                _area = area;
-                _zoom = zoom;
-                _provider = provider;
-                _sleep = sleep;
-
-                GMaps.Instance.UseMemoryCache = false;
-                GMaps.Instance.CacheOnIdleRead = false;
-                GMaps.Instance.BoostCacheEngine = true;
-
-                _worker.RunWorkerAsync();
-
-                await ShowAsync();
+                return 0; // already running
             }
+
+            _area = area;
+            _zoom = zoom;
+            _provider = provider;
+            _sleep = sleep;
+            _closingByCode = false;
+
+            Label1.Text = "...";
+            ProgressBar1.Value = 0;
+
+            GMaps.Instance.OnTileCacheComplete += OnTileCacheComplete;
+            GMaps.Instance.OnTileCacheStart += OnTileCacheStart;
+            GMaps.Instance.OnTileCacheProgress += OnTileCacheProgress;
+
+            GMaps.Instance.UseMemoryCache = false;
+            GMaps.Instance.CacheOnIdleRead = false;
+            GMaps.Instance.BoostCacheEngine = true;
+
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+
+            var dialog = ShowAsync();
+
+            int result = 0;
+            try
+            {
+                result = await Task.Run(() => Work(token));
+            }
+            finally
+            {
+                GMaps.Instance.OnTileCacheComplete -= OnTileCacheComplete;
+                GMaps.Instance.OnTileCacheStart -= OnTileCacheStart;
+                GMaps.Instance.OnTileCacheProgress -= OnTileCacheProgress;
+
+                GMaps.Instance.UseMemoryCache = true;
+                GMaps.Instance.CacheOnIdleRead = true;
+                GMaps.Instance.BoostCacheEngine = false;
+
+                _list.Clear();
+                _cts = null;
+            }
+
+            bool cancelled = token.IsCancellationRequested;
+
+            _closingByCode = true;
+            Hide();
+            await dialog;
+
+            if (ShowCompleteMessage)
+            {
+                string msg = (cancelled ? "Prefetch Canceled! => " : "Prefetch Complete! => ") + result + " of " + _all;
+                await new MessageDialog(msg).ShowAsync();
+            }
+
+            return result;
         }
 
         public void Stop()
         {
-            GMaps.Instance.OnTileCacheComplete -= OnTileCacheComplete;
-            GMaps.Instance.OnTileCacheStart -= OnTileCacheStart;
-            GMaps.Instance.OnTileCacheProgress -= OnTileCacheProgress;
-
-            _done.Set();
-
-            if (_worker.IsBusy)
+            var cts = _cts;
+            if (cts != null)
             {
-                _worker.CancelAsync();
+                cts.Cancel();
+                GMaps.Instance.CancelTileCaching();
             }
-
-            GMaps.Instance.CancelTileCaching();
-            _stopped = true;
-            _done.Dispose();
-        }
-
-        async void worker_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            if (ShowCompleteMessage)
-            {
-                string msg = !e.Cancelled ? "Prefetch Complete! => " + e.Result + " of " + _all : "Prefetch Canceled! => " + e.Result + " of " + _all;
-                var dialog = new MessageDialog(msg);
-                await dialog.ShowAsync();
-            }
-
-            _list?.Clear();
-
-            GMaps.Instance.UseMemoryCache = true;
-            GMaps.Instance.CacheOnIdleRead = true;
-            GMaps.Instance.BoostCacheEngine = false;
-
-            Hide();
         }
 
         bool CacheTiles(int zoom, GPoint p)
@@ -132,9 +158,10 @@ namespace GMap.NET.WindowsPresentation
             foreach (var type in _provider.Overlays)
             {
                 Exception ex;
-                PureImage img = type is TurkeyMapProvider
-                    ? GMaps.Instance.GetImageFrom(type, new GPoint(p.X, _maxOfTiles.Height - p.Y), zoom, out ex)
-                    : GMaps.Instance.GetImageFrom(type, p, zoom, out ex);
+
+                // tile number inversion (BottomLeft -> TopLeft), same as the Core
+                var pos = type.InvertedAxisY ? new GPoint(p.X, _maxOfTiles.Height - p.Y) : p;
+                var img = GMaps.Instance.GetImageFrom(type, pos, zoom, out ex);
 
                 if (img != null)
                 {
@@ -145,12 +172,12 @@ namespace GMap.NET.WindowsPresentation
                     return false;
                 }
             }
+
             return true;
         }
 
-        void worker_DoWork(object sender, DoWorkEventArgs e)
+        int Work(CancellationToken token)
         {
-            _list?.Clear();
             _list = _provider.Projection.GetAreaTileList(_area, _zoom, 0);
             _maxOfTiles = _provider.Projection.GetTileMatrixMaxXY(_zoom);
             _all = _list.Count;
@@ -162,7 +189,10 @@ namespace GMap.NET.WindowsPresentation
 
             for (int i = 0; i < _all; i++)
             {
-                if (_worker.CancellationPending) break;
+                if (token.IsCancellationRequested)
+                {
+                    break;
+                }
 
                 var p = _list[i];
                 if (CacheTiles(_zoom, p))
@@ -175,31 +205,41 @@ namespace GMap.NET.WindowsPresentation
                     if (++retry <= 1)
                     {
                         i--;
-                        Task.Delay(1111);
+                        token.WaitHandle.WaitOne(1111);
                         continue;
                     }
+
                     retry = 0;
                 }
 
-                _worker.ReportProgress((i + 1) * 100 / _all, i + 1);
-                Task.Delay(_sleep);
+                ReportProgress((i + 1) * 100 / _all, i + 1);
+
+                if (_sleep > 0)
+                {
+                    token.WaitHandle.WaitOne(_sleep);
+                }
             }
 
-            e.Result = countOk;
-
-            if (!_stopped)
+            if (!token.IsCancellationRequested)
             {
-                _done.WaitOne();
+                // wait until the cache engine has written everything
+                WaitHandle.WaitAny(new[] { _cacheDone, token.WaitHandle });
             }
+
+            return countOk;
         }
 
-        void worker_ProgressChanged(object sender, ProgressChangedEventArgs e)
+        void ReportProgress(int percent, int done)
         {
-            Label1.Text = "Fetching tile at zoom (" + _zoom + "): " + e.UserState + " of " + _all + ", complete: " + e.ProgressPercentage + "%";
-            ProgressBar1.Value = e.ProgressPercentage;
+            var ignored = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+            {
+                Label1.Text = "Fetching tile at zoom (" + _zoom + "): " + done + " of " + _all + ", complete: " +
+                              percent + "%";
+                ProgressBar1.Value = percent;
+            });
         }
 
-        private void ContentDialog_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+        void ContentDialog_PrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
         {
             Stop();
         }

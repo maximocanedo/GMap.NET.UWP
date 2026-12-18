@@ -84,14 +84,25 @@ namespace GMap.NET.Internals
 
         #region -- encryption --
 
+        /// <summary>
+        ///     the original code used a 16 byte (2-key) TripleDES key; the UWP TripleDES only accepts
+        ///     24 bytes, so it is expanded to K1|K2|K1, which is the same 2-key TripleDES
+        /// </summary>
+        static byte[] TripleDesKey(byte[] hash)
+        {
+            var key = new byte[24];
+            Array.Copy(hash, 0, key, 0, 16);
+            Array.Copy(hash, 0, key, 16, 8);
+            return key;
+        }
+
         static string EncryptString(string message, string passphrase)
         {
             byte[] results;
 
             using (var hashProvider = SHA1.Create())
             {
-                byte[] tdesKey = hashProvider.ComputeHash(Encoding.UTF8.GetBytes(passphrase));
-                Array.Resize(ref tdesKey, 16);
+                byte[] tdesKey = TripleDesKey(hashProvider.ComputeHash(Encoding.UTF8.GetBytes(passphrase)));
 
                 using (var tdesAlgorithm = TripleDES.Create())
                 {
@@ -123,8 +134,7 @@ namespace GMap.NET.Internals
 
             using (var hashProvider = SHA1.Create())
             {
-                byte[] tdesKey = hashProvider.ComputeHash(Encoding.UTF8.GetBytes(passphrase));
-                Array.Resize(ref tdesKey, 16);
+                byte[] tdesKey = TripleDesKey(hashProvider.ComputeHash(Encoding.UTF8.GetBytes(passphrase)));
 
                 using (var tdesAlgorithm = TripleDES.Create())
                 {

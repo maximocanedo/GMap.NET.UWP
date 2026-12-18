@@ -623,7 +623,7 @@ namespace GMap.NET.Internals
                 bool wait;
                 do
                 {
-                    Task.Delay(100);
+                    Task.Delay(100).Wait();
                     Monitor.Enter(TileLoadQueue);
                     try
                     {
@@ -848,6 +848,9 @@ namespace GMap.NET.Internals
 #else
         byte _loadWaitCount = 0;
 
+        // number of loader threads alive; only modified while holding the TileLoadQueue monitor
+        int _liveLoaders;
+
         void TileLoadThread()
         {
             LoadTask? task = null;
@@ -856,7 +859,7 @@ namespace GMap.NET.Internals
             int threadId = Environment.CurrentManagedThreadId;
             string ctid = "Task[" + threadId + "]";
 
-            while (!stop && IsStarted)
+            while (!stop)
             {
                 task = null;
 
@@ -870,19 +873,35 @@ namespace GMap.NET.Internals
                         if (++_loadWaitCount >= GThreadPoolSize)
                         {
                             _loadWaitCount = 0;
-                            OnLoadComplete(ctid);
+                            try
+                            {
+                                OnLoadComplete(ctid);
+                            }
+                            catch (Exception ex)
+                            {
+                                // may race with Dispose
+                                Debug.WriteLine(ctid + " - OnLoadComplete: " + ex.Message);
+                            }
                         }
 
-                        if (!IsStarted || false == Monitor.Wait(TileLoadQueue, WaitForTileLoadThreadTimeout) || !IsStarted)
+                        // stop when the map was closed, or after a long idle time with nothing to do
+                        if (!IsStarted ||
+                            !Monitor.Wait(TileLoadQueue, WaitForTileLoadThreadTimeout) && TileLoadQueue.Count == 0 ||
+                            !IsStarted)
                         {
                             stop = true;
                             break;
                         }
                     }
 
-                    if (IsStarted && !stop || TileLoadQueue.Count > 0)
+                    if (!stop)
                     {
                         task = TileLoadQueue.Pop();
+                    }
+                    else
+                    {
+                        // decremented under the monitor so UpdateBounds always sees an exact count
+                        _liveLoaders--;
                     }
                 }
                 finally
@@ -896,11 +915,7 @@ namespace GMap.NET.Internals
                 }
             }
 
-            // Limpieza al finalizar la tarea
-            lock (_gThreadPool)
-            {
-                _gThreadPool.RemoveAll(t => t.IsCompleted);
-            }
+            Debug.WriteLine(ctid + " - TileLoadThread exit");
         }
 #endif
 
@@ -1043,7 +1058,7 @@ namespace GMap.NET.Internals
                                     Debug.WriteLine(ctid + " - ProcessLoadTask: " + task + " -> empty tile, retry " +
                                                     retry);
                                     {
-                                        Task.Delay(1111);
+                                        Task.Delay(1111).Wait();
                                     }
                                 }
                             }
@@ -1068,9 +1083,13 @@ namespace GMap.NET.Internals
             }
             finally
             {
-                if (task.Core.Refresh != null)
+                try
                 {
-                    task.Core.Refresh.Set();
+                    task.Core.Refresh?.Set();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // map closed meanwhile
                 }
             }
         }
@@ -1233,17 +1252,19 @@ namespace GMap.NET.Internals
 #if !NETFRAMEWORK
             #region -- starts loader threads if needed --
 
-                lock (_gThreadPool)
+                // we still hold the TileLoadQueue monitor here
+                while (_liveLoaders < GThreadPoolSize)
                 {
-                    while (_gThreadPool.Count < GThreadPoolSize)
-                    {
-                        var task = Task.Run(() => TileLoadThread());
-                        _gThreadPool.Add(task);
+                    _liveLoaders++;
 
-                        Debug.WriteLine($"add TileLoader: {_gThreadPool.Count} to GThreadPool");
+                    // LongRunning: dedicated threads, they block on the queue and on http,
+                    // so they must not starve the (small, on phones) thread pool
+                    Task.Factory.StartNew(TileLoadThread,
+                        CancellationToken.None,
+                        TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default);
 
-                        // task.Start();
-                    }
+                    Debug.WriteLine("add TileLoader: " + _liveLoaders);
                 }
             #endregion
 #endif

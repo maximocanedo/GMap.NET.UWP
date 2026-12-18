@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>GMap.NET.UWP</id>
+    <version>0.9.0-beta1</version>
+    <title>GMap.NET para UWP / Windows 10 Mobile</title>
+    <authors>TU_NOMBRE</authors>
+    <description>Port de GMap.NET a UWP (Windows 10 y Windows 10 Mobile, ARM incluido): control de mapa con teselas de OpenStreetMap, Esri y otros, caché SQLite offline, marcadores, rutas, polígonos, rotación, pellizco y precarga de zonas. Basado en GMap.NET (https://github.com/judero01col/GMap.NET).</description>
+    <summary>Control de mapa GMap.NET para UWP y Windows 10 Mobile.</summary>
+    <readme>docs\README.md</readme>
+    <!-- GMap.NET no usa una licencia SPDX estándar: se incluye su archivo de licencia -->
+    <license type="file">LICENSE.txt</license>
+    <projectUrl>https://github.com/TU_USUARIO/GMap.NET.UWP</projectUrl>
+    <repository type="git" url="https://github.com/TU_USUARIO/GMap.NET.UWP.git" />
+    <tags>map maps gmap gmap.net uwp windows10 windowsmobile w10m openstreetmap osm tiles offline</tags>
+    <releaseNotes>Primera versión del port UWP. Ver CAMBIOS-UWP.md y GMap.NET-UWP-comparacion.md en el repositorio.</releaseNotes>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <dependencies>
+      <group targetFramework="uap10.0.14393">
+        <dependency id="Newtonsoft.Json" version="13.0.3" />
+        <dependency id="sqlite-net-pcl" version="1.6.292" />
+      </group>
+    </dependencies>
+  </metadata>
+  <files>
+    <!-- compilar antes GMap.NET.Core en Release | Any CPU -->
+    <file src="..\GMap.NET.Core\bin\Release\GMap.NET.Core.dll" target="lib\uap10.0.14393\" />
+    <file src="..\GMap.NET.Core\bin\Release\GMap.NET.Core.pdb" target="lib\uap10.0.14393\" />
+    <file src="..\GMap.NET.Core\bin\Release\GMap.NET.Core.pri" target="lib\uap10.0.14393\" />
+    <!-- recursos XAML (TilePrefetcher): van en una carpeta con el nombre del ensamblado -->
+    <file src="..\GMap.NET.Core\bin\Release\GMap.NET.Core.xr.xml" target="lib\uap10.0.14393\GMap.NET.Core\" />
+    <file src="..\GMap.NET.Core\bin\Release\UWP\TilePrefetcher.xbf" target="lib\uap10.0.14393\GMap.NET.Core\UWP\" />
+
+    <file src="README.md" target="docs\" />
+    <file src="LICENSE.txt" target="" />
+  </files>
+</package>

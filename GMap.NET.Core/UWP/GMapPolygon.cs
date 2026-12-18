@@ -27,7 +27,12 @@ namespace GMap.NET.WindowsPresentation
         /// <returns></returns>
         public virtual Path CreatePath(List<Point> localPath, bool addBlurEffect)
         {
-            // En UWP se utiliza PathGeometry, PathFigure y PolyLineSegment en lugar de StreamGeometry
+            if (localPath == null || localPath.Count == 0)
+            {
+                return null;
+            }
+
+            // UWP: PathGeometry + PolyLineSegment instead of WPF's StreamGeometry
             var geometry = new PathGeometry();
             var figure = new PathFigure
             {
@@ -37,7 +42,7 @@ namespace GMap.NET.WindowsPresentation
             };
 
             var polySegment = new PolyLineSegment();
-            for (int i = 0; i < localPath.Count; i++)
+            for (int i = 1; i < localPath.Count; i++)
             {
                 polySegment.Points.Add(localPath[i]);
             }

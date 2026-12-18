@@ -7,7 +7,9 @@ using Windows.UI.Xaml.Media;
 namespace GMap.NET.WindowsPresentation
 {
     /// <summary>
-    /// GMap.NET marker para UWP
+    ///     GMap.NET marker for UWP.
+    ///     Add it to GMapControl.Markers; Shape is any UIElement (Image, Ellipse, a UserControl...)
+    ///     and is placed with its top-left corner on Position, use Offset to center it.
     /// </summary>
     public class GMapMarker : INotifyPropertyChanged
     {
@@ -24,16 +26,21 @@ namespace GMap.NET.WindowsPresentation
         }
 
         UIElement _shape;
-        static readonly PropertyChangedEventArgs ShapePropertyChangedEventArgs = new PropertyChangedEventArgs(nameof(Shape));
+
+        static readonly PropertyChangedEventArgs ShapePropertyChangedEventArgs =
+            new PropertyChangedEventArgs(nameof(Shape));
 
         /// <summary>
-        /// Visual del marcador
+        ///     visual of the marker (UI thread)
         /// </summary>
-        public UIElement Shape {
-            get {
+        public UIElement Shape
+        {
+            get
+            {
                 return _shape;
             }
-            set {
+            set
+            {
                 if (_shape != value)
                 {
                     _shape = value;
@@ -44,16 +51,19 @@ namespace GMap.NET.WindowsPresentation
             }
         }
 
-        private PointLatLng _position;
+        PointLatLng _position;
 
         /// <summary>
-        /// Coordenada del marcador
+        ///     coordinate of the marker; can be set from any thread (e.g. a GPS callback)
         /// </summary>
-        public PointLatLng Position {
-            get {
+        public PointLatLng Position
+        {
+            get
+            {
                 return _position;
             }
-            set {
+            set
+            {
                 if (_position != value)
                 {
                     _position = value;
@@ -65,11 +75,13 @@ namespace GMap.NET.WindowsPresentation
         GMapControl _map;
 
         /// <summary>
-        /// El mapa de este marcador
+        ///     the map this marker belongs to (set when it is added to GMapControl.Markers)
         /// </summary>
-        public GMapControl Map {
-            get {
-                if (Shape != null && _map == null)
+        public GMapControl Map
+        {
+            get
+            {
+                if (_map == null && Shape != null)
                 {
                     DependencyObject visual = Shape;
                     while (visual != null && !(visual is GMapControl))
@@ -82,26 +94,30 @@ namespace GMap.NET.WindowsPresentation
 
                 return _map;
             }
-            internal set {
+            internal set
+            {
                 _map = value;
             }
         }
 
         /// <summary>
-        /// Objeto personalizado
+        ///     custom object
         /// </summary>
         public object Tag;
 
         Point _offset;
 
         /// <summary>
-        /// Desplazamiento (offset) del marcador
+        ///     offset of the shape, in pixels (e.g. -width/2, -height to anchor a pin by its tip)
         /// </summary>
-        public Point Offset {
-            get {
+        public Point Offset
+        {
+            get
+            {
                 return _offset;
             }
-            set {
+            set
+            {
                 if (_offset != value)
                 {
                     _offset = value;
@@ -116,13 +132,16 @@ namespace GMap.NET.WindowsPresentation
             new PropertyChangedEventArgs(nameof(LocalPositionX));
 
         /// <summary>
-        /// Posición X local del marcador
+        ///     X of the shape inside the map overlay
         /// </summary>
-        public int LocalPositionX {
-            get {
+        public int LocalPositionX
+        {
+            get
+            {
                 return _localPositionX;
             }
-            internal set {
+            internal set
+            {
                 if (_localPositionX != value)
                 {
                     _localPositionX = value;
@@ -137,13 +156,16 @@ namespace GMap.NET.WindowsPresentation
             new PropertyChangedEventArgs(nameof(LocalPositionY));
 
         /// <summary>
-        /// Posición Y local del marcador
+        ///     Y of the shape inside the map overlay
         /// </summary>
-        public int LocalPositionY {
-            get {
+        public int LocalPositionY
+        {
+            get
+            {
                 return _localPositionY;
             }
-            internal set {
+            internal set
+            {
                 if (_localPositionY != value)
                 {
                     _localPositionY = value;
@@ -158,13 +180,16 @@ namespace GMap.NET.WindowsPresentation
             new PropertyChangedEventArgs(nameof(ZIndex));
 
         /// <summary>
-        /// Índice Z, orden de renderizado
+        ///     drawing order
         /// </summary>
-        public int ZIndex {
-            get {
+        public int ZIndex
+        {
+            get
+            {
                 return _zIndex;
             }
-            set {
+            set
+            {
                 if (_zIndex != value)
                 {
                     _zIndex = value;
@@ -183,11 +208,12 @@ namespace GMap.NET.WindowsPresentation
         }
 
         /// <summary>
-        /// Llama a Dispose en la forma si implementa IDisposable, establece la forma en null y limpia
+        ///     disposes the shape if it is IDisposable and removes it
         /// </summary>
         public virtual void Clear()
         {
-            if (Shape is IDisposable s)
+            var s = Shape as IDisposable;
+            if (s != null)
             {
                 s.Dispose();
             }
@@ -195,23 +221,17 @@ namespace GMap.NET.WindowsPresentation
             Shape = null;
         }
 
-        /// <summary>
-        /// Actualiza la posición local del marcador
-        /// </summary>
         void UpdateLocalPosition()
         {
-            if (Map != null)
+            var map = _map;
+            if (map != null)
             {
-                var p = Map.FromLatLngToLocal(Position);
-                p.Offset(-(long)Map.MapTranslateTransform.X, -(long)Map.MapTranslateTransform.Y);
-
-                LocalPositionX = (int)(p.X + (long)Offset.X);
-                LocalPositionY = (int)(p.Y + (long)Offset.Y);
+                map.UpdateMarkerLocalPosition(this);
             }
         }
 
         /// <summary>
-        /// Fuerza la actualización de la posición local del marcador
+        ///     forces the update of the position on the map
         /// </summary>
         internal void ForceUpdateLocalPosition(GMapControl m)
         {

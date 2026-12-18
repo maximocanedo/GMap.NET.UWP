@@ -393,7 +393,7 @@ namespace GMap.NET
                                 {
                                     while (Interlocked.Decrement(ref _readingCache) > 0)
                                     {
-                                        Task.Delay(1000);
+                                        Task.Delay(1000).Wait();
                                     }
                                 }
 
@@ -410,7 +410,7 @@ namespace GMap.NET
                                 {
                                     while (Interlocked.Decrement(ref _readingCache) > 0)
                                     {
-                                        Task.Delay(1000);
+                                        Task.Delay(1000).Wait();
                                     }
                                 }
 
@@ -424,7 +424,7 @@ namespace GMap.NET
 
                             if (!_boostCacheEngine)
                             {
-                                Task.Delay(333);
+                                Task.Delay(333).Wait();
                             }
                         }
                         else
@@ -682,8 +682,7 @@ namespace GMap.NET
                             {
                                 if (UseMemoryCache)
                                 {
-                                    ret.Data.TryGetBuffer(out var e1);
-                                    MemoryCache.AddTileToMemoryCache(rtile, e1.Array);
+                                    MemoryCache.AddTileToMemoryCache(rtile, ret.Data.ToArray());
                                 }
 
                                 return ret;
@@ -699,16 +698,14 @@ namespace GMap.NET
                             }
 
                             ret = SecondaryCache.GetImageFromCache(provider.DbId, pos, zoom);
-                            if (ret != null)
+                            if (ret != null && ret.Data?.Length > 0)
                             {
                                 if (UseMemoryCache)
                                 {
-                                    ret.Data.TryGetBuffer(out var e2);
-                                    MemoryCache.AddTileToMemoryCache(rtile, e2.Array);
+                                    MemoryCache.AddTileToMemoryCache(rtile, ret.Data.ToArray());
                                 }
 
-                                ret.Data.TryGetBuffer(out var e3);
-                                EnqueueCacheTask(new CacheQueueItem(rtile, e3.Array, CacheUsage.First));
+                                EnqueueCacheTask(new CacheQueueItem(rtile, ret.Data.ToArray(), CacheUsage.First));
                                 return ret;
                             }
                         }
@@ -719,18 +716,16 @@ namespace GMap.NET
                         ret = provider.GetTileImage(pos, zoom);
                         {
                             // Enqueue Cache
-                            if (ret != null)
+                            if (ret != null && ret.Data?.Length > 0)
                             {
                                 if (UseMemoryCache)
                                 {
-                                    ret.Data.TryGetBuffer(out var e4);
-                                    MemoryCache.AddTileToMemoryCache(rtile, e4.Array);
+                                    MemoryCache.AddTileToMemoryCache(rtile, ret.Data.ToArray());
                                 }
 
                                 if (Mode != AccessMode.ServerOnly && !provider.BypassCache)
                                 {
-                                    ret.Data.TryGetBuffer(out var e5);
-                                    EnqueueCacheTask(new CacheQueueItem(rtile, e5.Array, CacheUsage.Both));
+                                    EnqueueCacheTask(new CacheQueueItem(rtile, ret.Data.ToArray(), CacheUsage.Both));
                                 }
                             }
                         }

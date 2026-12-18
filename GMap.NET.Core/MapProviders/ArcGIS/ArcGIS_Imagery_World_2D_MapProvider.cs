@@ -47,6 +47,6 @@ namespace GMap.NET.MapProviders
         }
 
         static readonly string UrlFormat =
-            "http://server.arcgisonline.com/ArcGIS/rest/services/ESRI_Imagery_World_2D/MapServer/tile/{0}/{1}/{2}";
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{0}/{1}/{2}"; // ESRI_Imagery_World_2D was retired by Esri
     }
 }
